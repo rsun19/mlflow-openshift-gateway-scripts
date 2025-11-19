@@ -18,6 +18,7 @@ os.environ['MLFLOW_ARTIFACTS_DESTINATION'] = artifact_path
 os.environ['MLFLOW_HOME'] = artifact_path
 
 import mlflow
+import mlflow.tracing
 
 mlflow.set_tracking_uri(os.environ['MLFLOW_TRACKING_URI'])
 
@@ -43,11 +44,16 @@ from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
 
-X, y = datasets.load_iris(return_X_y=True)
+@mlflow.trace
+def load_and_split_data():
+    """Load iris dataset and split into train/test sets."""
+    X, y = datasets.load_iris(return_X_y=True)
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42
+    )
+    return X_train, X_test, y_train, y_test
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42
-)
+X_train, X_test, y_train, y_test = load_and_split_data()
 
 params = {
     "solver": "lbfgs",
@@ -56,12 +62,18 @@ params = {
     "random_state": 8888,
 }
 
+@mlflow.trace
+def train_and_evaluate_model(X_train, X_test, y_train, y_test, params):
+    """Train logistic regression model and evaluate performance."""
+    lr = LogisticRegression(**params)
+    lr.fit(X_train, y_train)
+    
+    y_pred = lr.predict(X_test)
+    accuracy = accuracy_score(y_test, y_pred)
+    return lr, y_pred, accuracy
+
 mlflow.sklearn.autolog()
 
-lr = LogisticRegression(**params)
-lr.fit(X_train, y_train)
-
-y_pred = lr.predict(X_test)
-accuracy = accuracy_score(y_test, y_pred)
+lr, y_pred, accuracy = train_and_evaluate_model(X_train, X_test, y_train, y_test, params)
 print(f"Model accuracy: {accuracy}")
 

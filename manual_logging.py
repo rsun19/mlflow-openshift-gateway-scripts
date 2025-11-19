@@ -18,6 +18,7 @@ os.environ['MLFLOW_ARTIFACTS_DESTINATION'] = artifact_path
 os.environ['MLFLOW_HOME'] = artifact_path
 
 import mlflow
+import mlflow.tracing
 import pandas as pd
 from sklearn import datasets
 from sklearn.model_selection import train_test_split
@@ -31,11 +32,17 @@ mlflow.set_experiment("manual logging experiment")
 
 print(f"MLflow Tracking URI: {mlflow.get_tracking_uri()}")
 
+@mlflow.trace
+def load_and_prepare_data():
+    """Load and prepare the Iris dataset for training."""
+    X, y = datasets.load_iris(return_X_y=True)
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42
+    )
+    return X_train, X_test, y_train, y_test, X, y
+
 # Load and prepare data
-X, y = datasets.load_iris(return_X_y=True)
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42
-)
+X_train, X_test, y_train, y_test, X, y = load_and_prepare_data()
 
 # Model parameters
 params = {
@@ -54,18 +61,35 @@ with mlflow.start_run() as run:
     mlflow.log_param("test_size", 0.2)
     mlflow.log_param("random_state_split", 42)
     
+    @mlflow.trace
+    def train_model(X_train, y_train, params):
+        """Train logistic regression model."""
+        lr = LogisticRegression(**params)
+        lr.fit(X_train, y_train)
+        return lr
+    
+    @mlflow.trace
+    def make_predictions(model, X_test):
+        """Make predictions using trained model."""
+        return model.predict(X_test)
+    
     # Train model
-    lr = LogisticRegression(**params)
-    lr.fit(X_train, y_train)
+    lr = train_model(X_train, y_train, params)
     
     # Make predictions
-    y_pred = lr.predict(X_test)
+    y_pred = make_predictions(lr, X_test)
+    
+    @mlflow.trace
+    def calculate_metrics(y_test, y_pred):
+        """Calculate evaluation metrics."""
+        accuracy = accuracy_score(y_test, y_pred)
+        precision = precision_score(y_test, y_pred, average='weighted')
+        recall = recall_score(y_test, y_pred, average='weighted')
+        f1 = f1_score(y_test, y_pred, average='weighted')
+        return accuracy, precision, recall, f1
     
     # Calculate metrics
-    accuracy = accuracy_score(y_test, y_pred)
-    precision = precision_score(y_test, y_pred, average='weighted')
-    recall = recall_score(y_test, y_pred, average='weighted')
-    f1 = f1_score(y_test, y_pred, average='weighted')
+    accuracy, precision, recall, f1 = calculate_metrics(y_test, y_pred)
     
     # Log metrics
     mlflow.log_metric("accuracy", accuracy)
